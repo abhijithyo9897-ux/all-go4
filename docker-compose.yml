@@ -1,6 +1,24 @@
 version: '3.8'
 
+networks:
+  saptabhagini_mesh:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+x-node-common: &node-common
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  volumes:
+    - ./backend:/app
+  networks:
+    - saptabhagini_mesh
+  command: uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+
 services:
+  # The Frontend UI
   frontend:
     build:
       context: ./frontend
@@ -13,17 +31,75 @@ services:
     environment:
       - NODE_ENV=development
     command: npm start
+    networks:
+      - saptabhagini_mesh
     depends_on:
-      - backend
+      - node-1
 
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+  # ==========================================
+  # THE SAPTABHAGINI MATRIX (7-NODE TOPOLOGY)
+  # ==========================================
+
+  # Data Qubits (Nodes 1-4)
+  node-1:
+    <<: *node-common
+    container_name: saptabhagini-data-1
     ports:
-      - "8000:8000"
-    volumes:
-      - ./backend:/app
+      - "8000:8000" # Only Node 1 acts as the API Gateway to the host
     environment:
       - PYTHONUNBUFFERED=1
-    command: uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+      - NODE_ID=1
+      - TOPOLOGY_ROLE=DATA_QUBIT_1
+      - PEER_NODES=node-2,node-3,node-4,node-5,node-6,node-7
+
+  node-2:
+    <<: *node-common
+    container_name: saptabhagini-data-2
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=2
+      - TOPOLOGY_ROLE=DATA_QUBIT_2
+
+  node-3:
+    <<: *node-common
+    container_name: saptabhagini-data-3
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=3
+      - TOPOLOGY_ROLE=DATA_QUBIT_3
+
+  node-4:
+    <<: *node-common
+    container_name: saptabhagini-data-4
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=4
+      - TOPOLOGY_ROLE=DATA_QUBIT_4
+
+  # Parity Qubits (Nodes 5-7) for Steane Error Correction
+  node-5:
+    <<: *node-common
+    container_name: saptabhagini-parity-1
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=5
+      - TOPOLOGY_ROLE=PARITY_QUBIT_1
+      - PARITY_TARGETS=node-1,node-2,node-3
+
+  node-6:
+    <<: *node-common
+    container_name: saptabhagini-parity-2
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=6
+      - TOPOLOGY_ROLE=PARITY_QUBIT_2
+      - PARITY_TARGETS=node-2,node-3,node-4
+
+  node-7:
+    <<: *node-common
+    container_name: saptabhagini-parity-3
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NODE_ID=7
+      - TOPOLOGY_ROLE=PARITY_QUBIT_3
+      - PARITY_TARGETS=node-1,node-3,node-4
