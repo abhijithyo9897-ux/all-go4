@@ -10,6 +10,7 @@ import sys
 import os
 import math
 import time
+import httpx
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -71,6 +72,11 @@ class AudioObjectModel(BaseModel):
 class QuantumCompileRequest(BaseModel):
     tokens: List[str]
     seed_id: int = 42
+
+class ShardRequest(BaseModel):
+    seed_id: int
+    shard_index: int
+    vector_data: List[float]
 
 class TickRequest(BaseModel):
     audio_objects: List[AudioObjectModel]
@@ -214,8 +220,15 @@ def hot_swap(req: HotSwapRequest):
 def power_status():
     return AVE.power.power_snapshot()
 
+@app.post("/api/internal/shard")
+def receive_internal_shard(req: ShardRequest):
+    # Route directly to the C++ Cuboctahedron Kernel
+    state_vector = np.array(req.vector_data, dtype=np.float64)
+    QPE_DB.store_seed(req.seed_id, state_vector)
+    return {"status": "shard_secured", "node": os.getenv("NODE_ID", "unknown")}
+
 @app.post("/api/engine/compile")
-def compile_quantum_paninian_state(req: QuantumCompileRequest):
+async def compile_quantum_paninian_state(req: QuantumCompileRequest):
     # 1. Linguistic Parsing (C++ Vyakarana)
     parsed_sequence = QPE_Parser.parse_sequence(req.tokens)
     
@@ -229,9 +242,47 @@ def compile_quantum_paninian_state(req: QuantumCompileRequest):
     
     # 4. Generate OpenQASM 2.0 (Physical Hardware Bridge)
     qasm_code = QPE_QPU.generate_qasm(abstract_logic)
+
+    # 5. Saptabhagini Inter-Node Fracture & Route Protocol
+    node_id = os.getenv("NODE_ID", "1")
+    mesh_status = "local_only"
+    
+    if node_id == "1":
+        # We are the API Gateway. Fracture and distribute to peers.
+        peers = os.getenv("PEER_NODES", "").split(",")
+        peers = [p for p in peers if p.strip()]
+        
+        if peers:
+            mesh_status = "fanning_out"
+            # Simple fracture logic: split the 12D vector into chunks
+            full_vector = retrieved_signature.tolist()
+            chunk_size = max(1, len(full_vector) // len(peers)) if peers else len(full_vector)
+            
+            async with httpx.AsyncClient() as client:
+                tasks = []
+                for idx, peer in enumerate(peers):
+                    shard = full_vector[idx*chunk_size:(idx+1)*chunk_size]
+                    if not shard: shard = full_vector # fallback
+                    
+                    payload = {
+                        "seed_id": req.seed_id,
+                        "shard_index": idx,
+                        "vector_data": shard
+                    }
+                    
+                    url = f"http://{peer}:8000/api/internal/shard"
+                    tasks.append(client.post(url, json=payload, timeout=2.0))
+                
+                try:
+                    responses = await asyncio.gather(*tasks, return_exceptions=True)
+                    success_count = sum(1 for r in responses if getattr(r, "status_code", 0) == 200)
+                    mesh_status = f"secured_on_{success_count}_peers"
+                except Exception as e:
+                    mesh_status = f"fan_out_error: {str(e)}"
     
     return {
         "status": "success",
+        "mesh_status": mesh_status,
         "input_tokens": req.tokens,
         "vyakarana_parsed_tokens": parsed_sequence,
         "abstract_logic_operations": len(abstract_logic),
